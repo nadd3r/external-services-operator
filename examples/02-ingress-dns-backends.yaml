@@ -1,0 +1,39 @@
+# Backends given as hostnames: the operator resolves them every 2 minutes
+# and puts every returned IP in the EndpointSlice. Exposed through an Ingress.
+apiVersion: externalservices.io/v1alpha1
+kind: ExternalService
+metadata:
+  name: billing-api
+  namespace: finance
+spec:
+  dnsRefreshInterval: 2m
+  backends:
+    - name: dc1
+      address: billing-dc1.corp.example.com
+    - name: dc2
+      address: billing-dc2.corp.example.com
+    - name: dc3
+      address: billing-dc3.corp.example.com
+      enabled: false                # drained for maintenance
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      appProtocol: http
+  healthCheck:
+    type: HTTP
+    path: /status
+    headers:
+      X-Health-Check: external-services
+  ingress:
+    className: nginx
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt
+    rules:
+      - host: billing.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - hosts: [billing.example.com]
+        secretName: billing-example-com-tls

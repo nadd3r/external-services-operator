@@ -1,0 +1,630 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: externalservices.externalservices.io
+spec:
+  group: externalservices.io
+  names:
+    categories:
+    - all
+    kind: ExternalService
+    listKind: ExternalServiceList
+    plural: externalservices
+    shortNames:
+    - extsvc
+    - exsvc
+    singular: externalservice
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.service.type
+      name: Type
+      type: string
+    - jsonPath: .status.readyBackends
+      name: Backends
+      type: string
+    - jsonPath: .status.state
+      name: Status
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Degraded")].message
+      name: Not Serving
+      priority: 1
+      type: string
+    - jsonPath: .status.externalAddresses[0]
+      name: External
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ExternalService forwards traffic received by the cluster to one or more
+          servers outside it, with per-backend health checking.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ExternalServiceSpec describes an external server (or pool of servers) that
+              should be reachable from inside, and optionally from outside, the cluster.
+              Backend and port names must be unique (enforced by listType=map).
+            properties:
+              backends:
+                description: |-
+                  Backends are the external servers that traffic is load balanced across.
+                  Each backend is health checked on its own; an unhealthy backend is marked
+                  not-ready in the EndpointSlice without affecting the healthy ones.
+                items:
+                  description: Backend is one external server.
+                  properties:
+                    address:
+                      description: |-
+                        Address is an IPv4/IPv6 address or a DNS hostname. Hostnames are
+                        resolved by the operator and every resolved IP is added to the
+                        EndpointSlice.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    enabled:
+                      default: true
+                      description: |-
+                        Enabled set to false drains the backend: it stays defined but is marked
+                        not-ready and is not health checked.
+                      type: boolean
+                    name:
+                      description: |-
+                        Name identifies the backend. Used in the health-check CronJob name and
+                        in status.
+                      maxLength: 30
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - address
+                  - name
+                  type: object
+                maxItems: 100
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              dnsRefreshInterval:
+                description: |-
+                  DNSRefreshInterval is how often backends given as hostnames are
+                  re-resolved to IP addresses. Defaults to the operator's setting (60s).
+                type: string
+              healthCheck:
+                description: HealthCheck configures the CronJobs that probe each backend.
+                properties:
+                  enabled:
+                    default: true
+                    description: |-
+                      Enabled set to false skips health checking; every enabled backend is
+                      then marked ready immediately and always. Turning checks on for
+                      backends that are already serving keeps them serving until a check
+                      actually fails.
+                    type: boolean
+                  expectedStatus:
+                    default: 200-399
+                    description: |-
+                      ExpectedStatus is a comma-separated list of status codes and ranges
+                      that count as healthy, for example "200-299,301".
+                    pattern: ^[0-9]{3}(-[0-9]{3})?(,[0-9]{3}(-[0-9]{3})?)*$
+                    type: string
+                  failedJobsHistoryLimit:
+                    description: |-
+                      FailedJobsHistoryLimit is how many failed health-check Jobs (and their
+                      pods) are kept per backend; older ones are deleted automatically.
+                      Once the backend passes SuccessThreshold checks in a row again, all of
+                      its failed Jobs are deleted. Defaults to the operator setting (chart
+                      value healthCheckPods.failedJobsHistoryLimit, 2).
+                    format: int32
+                    maximum: 100
+                    minimum: 1
+                    type: integer
+                  failureThreshold:
+                    default: 3
+                    description: |-
+                      FailureThreshold is how many consecutive failed checks mark a healthy
+                      backend unhealthy.
+                    format: int32
+                    maximum: 10
+                    minimum: 1
+                    type: integer
+                  headers:
+                    additionalProperties:
+                      type: string
+                    description: Headers added to HTTP/HTTPS check requests.
+                    type: object
+                  host:
+                    description: |-
+                      Host header (and TLS SNI) for HTTP/HTTPS checks. Defaults to the
+                      backend address.
+                    type: string
+                  insecureSkipVerify:
+                    description: InsecureSkipVerify disables TLS certificate verification
+                      for HTTPS checks.
+                    type: boolean
+                  method:
+                    default: GET
+                    description: Method for HTTP/HTTPS checks.
+                    enum:
+                    - GET
+                    - HEAD
+                    - POST
+                    - OPTIONS
+                    type: string
+                  path:
+                    default: /
+                    description: Path for HTTP/HTTPS checks.
+                    type: string
+                  port:
+                    description: Port to probe on each backend. Defaults to the first
+                      port's targetPort.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  schedule:
+                    default: '* * * * *'
+                    description: Schedule in cron format. Kubernetes CronJobs run
+                      at most once per minute.
+                    type: string
+                  successThreshold:
+                    default: 1
+                    description: |-
+                      SuccessThreshold is how many consecutive successful checks a new
+                      backend needs before it first receives traffic, and an unhealthy
+                      backend needs before it receives traffic again.
+                    format: int32
+                    maximum: 10
+                    minimum: 1
+                    type: integer
+                  successfulJobsHistoryLimit:
+                    description: |-
+                      SuccessfulJobsHistoryLimit is how many successful health-check Jobs
+                      (and their pods) are kept per backend; older ones are deleted
+                      automatically. Defaults to the operator setting (chart value
+                      healthCheckPods.successfulJobsHistoryLimit, 1). Health is tracked in
+                      status, so this does not affect the thresholds.
+                    format: int32
+                    maximum: 100
+                    minimum: 1
+                    type: integer
+                  timeoutSeconds:
+                    default: 5
+                    description: TimeoutSeconds for a single probe.
+                    format: int32
+                    maximum: 50
+                    minimum: 1
+                    type: integer
+                  type:
+                    default: TCP
+                    description: HealthCheckType selects the probe used against each
+                      backend.
+                    enum:
+                    - TCP
+                    - HTTP
+                    - HTTPS
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: path must start with /
+                  rule: '!has(self.path) || self.path.startsWith(''/'')'
+              httpRoute:
+                description: |-
+                  HTTPRoute, when set, creates a Gateway API HTTPRoute attached to an
+                  existing Gateway. Requires the Gateway API CRDs in the cluster.
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  hostnames:
+                    items:
+                      type: string
+                    type: array
+                  labels:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  parentRefs:
+                    description: ParentRefs are the Gateways (or listeners) this route
+                      attaches to.
+                    items:
+                      description: ParentReference identifies a Gateway API parent.
+                      properties:
+                        name:
+                          type: string
+                        namespace:
+                          type: string
+                        port:
+                          format: int32
+                          type: integer
+                        sectionName:
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    minItems: 1
+                    type: array
+                  rules:
+                    description: Rules default to a single "/" PathPrefix match on
+                      the first port.
+                    items:
+                      description: RoutePath is one path routed to a Service port.
+                      properties:
+                        path:
+                          default: /
+                          type: string
+                        pathType:
+                          default: Prefix
+                          description: 'PathType: Prefix or Exact.'
+                          enum:
+                          - Prefix
+                          - Exact
+                          type: string
+                        port:
+                          description: Port is the Service port to route to. Defaults
+                            to the first port.
+                          format: int32
+                          type: integer
+                      type: object
+                    type: array
+                required:
+                - parentRefs
+                type: object
+              ingress:
+                description: |-
+                  Ingress, when set, creates a networking.k8s.io/v1 Ingress that routes to
+                  the generated Service.
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  className:
+                    type: string
+                  labels:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  rules:
+                    items:
+                      description: IngressRule is a host plus the paths routed for
+                        it.
+                      properties:
+                        host:
+                          description: Host, or empty for all hosts.
+                          type: string
+                        paths:
+                          description: Paths routed to the Service. Defaults to a
+                            single "/" Prefix path.
+                          items:
+                            description: RoutePath is one path routed to a Service
+                              port.
+                            properties:
+                              path:
+                                default: /
+                                type: string
+                              pathType:
+                                default: Prefix
+                                description: 'PathType: Prefix or Exact.'
+                                enum:
+                                - Prefix
+                                - Exact
+                                type: string
+                              port:
+                                description: Port is the Service port to route to.
+                                  Defaults to the first port.
+                                format: int32
+                                type: integer
+                            type: object
+                          type: array
+                      type: object
+                    minItems: 1
+                    type: array
+                  tls:
+                    items:
+                      description: IngressTLS describes the transport layer security
+                        associated with an ingress.
+                      properties:
+                        hosts:
+                          description: |-
+                            hosts is a list of hosts included in the TLS certificate. The values in
+                            this list must match the name/s used in the tlsSecret. Defaults to the
+                            wildcard host setting for the loadbalancer controller fulfilling this
+                            Ingress, if left unspecified.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        secretName:
+                          description: |-
+                            secretName is the name of the secret used to terminate TLS traffic on
+                            port 443. Field is left optional to allow TLS routing based on SNI
+                            hostname alone. If the SNI host in a listener conflicts with the "Host"
+                            header field used by an IngressRule, the SNI host is used for termination
+                            and value of the "Host" header is used for routing.
+                          type: string
+                      type: object
+                    type: array
+                required:
+                - rules
+                type: object
+              ports:
+                description: |-
+                  Ports exposed by the generated Service. Traffic arriving on Port is
+                  forwarded to TargetPort on every backend.
+                items:
+                  description: ServicePort maps a Service port to a port on the backends.
+                  properties:
+                    appProtocol:
+                      description: AppProtocol hint (for example "http", "https",
+                        "kubernetes.io/h2c").
+                      type: string
+                    name:
+                      maxLength: 15
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    nodePort:
+                      description: NodePort to request when service.type is NodePort
+                        or LoadBalancer.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    port:
+                      description: Port the Service listens on.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    protocol:
+                      default: TCP
+                      description: Protocol defines network protocols supported for
+                        things like container ports.
+                      enum:
+                      - TCP
+                      - UDP
+                      - SCTP
+                      type: string
+                    targetPort:
+                      description: TargetPort on the backends. Defaults to Port.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                  required:
+                  - name
+                  - port
+                  type: object
+                maxItems: 20
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              service:
+                description: |-
+                  Service controls how the generated Service listens for traffic
+                  (ClusterIP, NodePort or LoadBalancer).
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  labels:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  loadBalancerClass:
+                    type: string
+                  loadBalancerIP:
+                    description: |-
+                      LoadBalancerIP requests a specific IP (honoured by MetalLB, kube-vip and
+                      some cloud providers; others use annotations instead).
+                    type: string
+                  loadBalancerSourceRanges:
+                    items:
+                      type: string
+                    type: array
+                  sessionAffinity:
+                    description: Session Affinity Type string
+                    enum:
+                    - None
+                    - ClientIP
+                    type: string
+                  type:
+                    default: ClusterIP
+                    description: Service Type string describes ingress methods for
+                      a service
+                    enum:
+                    - ClusterIP
+                    - NodePort
+                    - LoadBalancer
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: loadBalancerIP requires type LoadBalancer
+                  rule: '!has(self.loadBalancerIP) || self.type == ''LoadBalancer'''
+            required:
+            - backends
+            - ports
+            type: object
+          status:
+            description: ExternalServiceStatus is the observed state of an ExternalService.
+            properties:
+              backends:
+                items:
+                  description: BackendStatus reports the observed state of one backend.
+                  properties:
+                    address:
+                      type: string
+                    configHash:
+                      description: |-
+                        ConfigHash ties the health state to the backend address and check
+                        settings; changing either resets the state.
+                      type: string
+                    consecutiveFailures:
+                      format: int32
+                      type: integer
+                    consecutiveSuccesses:
+                      format: int32
+                      type: integer
+                    health:
+                      description: |-
+                        Health is Unknown (not checked yet; no traffic), Healthy, Unhealthy,
+                        Disabled (drained with enabled=false) or Unchecked (health checks off).
+                      type: string
+                    lastCheckJob:
+                      type: string
+                    lastCheckMessage:
+                      type: string
+                    lastCheckTime:
+                      format: date-time
+                      type: string
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    name:
+                      type: string
+                    ready:
+                      description: |-
+                        Ready is true when the backend's endpoints are marked ready in the
+                        EndpointSlice and it receives traffic.
+                      type: boolean
+                    resolvedAddresses:
+                      description: ResolvedAddresses are the IPs currently in the
+                        EndpointSlice for this backend.
+                      items:
+                        type: string
+                      type: array
+                  required:
+                  - address
+                  - health
+                  - name
+                  - ready
+                  type: object
+                type: array
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              externalAddresses:
+                description: ExternalAddresses are the LoadBalancer IPs or hostnames,
+                  if any.
+                items:
+                  type: string
+                type: array
+              observedGeneration:
+                format: int64
+                type: integer
+              readyBackends:
+                description: ReadyBackends is a "ready/total" summary, for example
+                  "2/3".
+                type: string
+              serviceName:
+                type: string
+              state:
+                description: |-
+                  State summarizes the resource: Pending (no backend has passed its first
+                  health check yet, so no traffic is forwarded), Healthy (no enabled
+                  backend is failing), Degraded (some backends are failing while others
+                  serve traffic), Unavailable (no backend can receive traffic) or Error
+                  (the operator could not reconcile every owned resource).
+                enum:
+                - Pending
+                - Healthy
+                - Degraded
+                - Unavailable
+                - Error
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: name must be a valid DNS-1035 label (it is used as the Service
+            name)
+          rule: self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$') && size(self.metadata.name)
+            <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,0 +1,15 @@
+apiVersion: v2
+name: external-services
+description: >-
+  Operator and CRD for ExternalService resources - expose servers that live
+  outside the cluster through a Service, LoadBalancer, Ingress or HTTPRoute,
+  with per-backend health checks that mark failing backends unready.
+type: application
+version: 0.4.1
+appVersion: "0.4.1"
+kubeVersion: ">=1.29.0-0"
+keywords:
+  - external-service
+  - endpointslice
+  - operator
+  - health-check

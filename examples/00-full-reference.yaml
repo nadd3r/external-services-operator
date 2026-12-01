@@ -1,0 +1,195 @@
+## ExternalService - complete reference
+##
+## Every field the resource supports, with its default.
+##   key: value      a field with a fixed default, set to that default
+##   # key: value    an optional setting; uncomment to use. Shows the default,
+##                   or an example value where there is no default
+##   ## text         documentation
+##
+## Applied as-is, this creates a ClusterIP Service in front of two backends
+## with TCP health checks. `kubectl explain externalservice.spec` shows the
+## same descriptions from the live CRD.
+apiVersion: externalservices.io/v1alpha1
+kind: ExternalService
+metadata:
+  ## Also the name of the generated Service, so it must be a DNS-1035 label:
+  ## lowercase letters, digits and '-', starting with a letter, max 63 chars.
+  name: full-reference
+  namespace: default
+spec:
+  ## ---------------------------------------------------------------------------
+  ## backends (required, 1-100)
+  ## The external servers traffic is load balanced across. Each is health
+  ## checked on its own: a failing backend is marked unready in the
+  ## EndpointSlice without affecting the others.
+  ## ---------------------------------------------------------------------------
+  backends:
+      ## Unique name; lowercase letters, digits and '-', max 30 chars. Used in
+      ## the health-check CronJob name (<metadata.name>-hc-<name>) and status.
+    - name: server-1
+      ## IPv4 address, IPv6 address or DNS hostname (max 253 chars). Hostnames
+      ## are resolved by the operator; every returned IP is added.
+      address: 192.168.24.20
+      ## false drains the backend: it stays defined but receives no traffic
+      ## and is not health checked.
+      enabled: true
+
+    - name: server-2
+      address: server-2.example.internal
+      enabled: false
+
+  ## ---------------------------------------------------------------------------
+  ## ports (required, 1-20)
+  ## Ports the Service listens on. Traffic to `port` is forwarded to
+  ## `targetPort` on every backend.
+  ## ---------------------------------------------------------------------------
+  ports:
+      ## Unique name; lowercase letters, digits and '-', max 15 chars.
+    - name: https
+      ## Port the Service listens on (1-65535).
+      port: 443
+      ## Port on the backends. Default: the same as `port`.
+      targetPort: 444
+      ## TCP | UDP | SCTP
+      protocol: TCP
+      ## Application protocol hint for ingress/gateway implementations, e.g.
+      ## http, https, kubernetes.io/h2c. No default.
+      # appProtocol: https
+      ## Fixed node port (only with service.type NodePort or LoadBalancer).
+      ## Default: assigned by Kubernetes.
+      # nodePort: 30443
+
+  ## ---------------------------------------------------------------------------
+  ## healthCheck
+  ## One CronJob per backend runs this check. A backend receives NO traffic
+  ## until it has passed `successThreshold` checks in a row; its first check
+  ## runs immediately when it is added (or its address changes), later ones
+  ## follow `schedule`.
+  ## Omitting the whole section still enables a TCP check with these defaults.
+  ## ---------------------------------------------------------------------------
+  healthCheck:
+    ## false: no checks; enabled backends get traffic immediately and always.
+    enabled: true
+    ## TCP (connect) | HTTP | HTTPS
+    type: HTTPS
+    ## Cron schedule. Kubernetes CronJobs run at most once per minute.
+    schedule: "* * * * *"
+    ## Port to probe. Default: the first port's targetPort.
+    # port: 443
+    ## Seconds before a single check counts as failed (1-50).
+    timeoutSeconds: 5
+    ## Consecutive failures before a serving backend stops receiving traffic (1-10).
+    failureThreshold: 3
+    ## Consecutive successes before a new or failed backend receives traffic (1-10).
+    successThreshold: 1
+    ## Finished check Jobs (and their pods) kept per backend; older ones are
+    ## deleted automatically (1-100). All failed Jobs are also deleted once
+    ## the backend passes successThreshold checks in a row again. Health is
+    ## tracked in status, so these don't affect the thresholds. Default: the chart's
+    ## healthCheckPods.successfulJobsHistoryLimit (1) / failedJobsHistoryLimit (2).
+    # successfulJobsHistoryLimit: 1
+    # failedJobsHistoryLimit: 2
+
+    ## --- Settings below apply to HTTP and HTTPS checks only ---------------
+    ## Request path (must start with /).
+    path: /
+    ## GET | HEAD | POST | OPTIONS
+    method: GET
+    ## Status codes that count as healthy: comma-separated codes and ranges,
+    ## e.g. "200-299,301". Redirects are not followed.
+    expectedStatus: "200-399"
+    ## Host header and TLS SNI. Default: the backend address.
+    # host: app.example.com
+    ## Extra request headers. No default.
+    # headers:
+    #   X-Health-Check: external-services
+    ## HTTPS only: skip certificate verification.
+    insecureSkipVerify: true
+
+  ## ---------------------------------------------------------------------------
+  ## service - how the cluster listens for the traffic
+  ## ---------------------------------------------------------------------------
+  service:
+    ## ClusterIP (in-cluster only) | NodePort | LoadBalancer
+    type: ClusterIP
+    ## Session affinity: None | ClientIP. Default: None.
+    # sessionAffinity: None
+    ## --- LoadBalancer only ----------------------------------------------------
+    ## Requested IP (MetalLB, kube-vip, some clouds). Requires type LoadBalancer.
+    # loadBalancerIP: 192.168.50.20
+    ## Load balancer implementation. Cannot be changed once set.
+    # loadBalancerClass: example.com/internal-lb
+    ## Client CIDRs allowed to connect. Default: all.
+    # loadBalancerSourceRanges:
+    #   - 10.0.0.0/8
+    ## --- Metadata added to the Service ---------------------------------------
+    ## e.g. cloud load balancer annotations. No default.
+    # annotations:
+    #   metallb.universe.tf/address-pool: internal
+    # labels:
+    #   team: platform
+
+  ## ---------------------------------------------------------------------------
+  ## ingress (optional, off by default)
+  ## Creates a networking.k8s.io/v1 Ingress named after this resource that
+  ## routes to the generated Service.
+  ## ---------------------------------------------------------------------------
+  # ingress:
+  #   ## IngressClass to use. Default: the cluster's default class.
+  #   className: nginx
+  #   annotations:
+  #     cert-manager.io/cluster-issuer: letsencrypt
+  #   labels:
+  #     team: platform
+  #   ## At least one rule.
+  #   rules:
+  #       ## Host to match. Default: all hosts.
+  #     - host: app.example.com
+  #       ## Default: a single "/" Prefix path to the first port.
+  #       paths:
+  #         - path: /
+  #           ## Prefix | Exact
+  #           pathType: Prefix
+  #           ## Service port to route to. Default: the first port.
+  #           port: 443
+  #   tls:
+  #     - hosts:
+  #         - app.example.com
+  #       secretName: app-example-com-tls
+
+  ## ---------------------------------------------------------------------------
+  ## httpRoute (optional, off by default)
+  ## Creates a Gateway API HTTPRoute attached to an existing Gateway. The
+  ## Gateway API CRDs must be installed before the operator starts.
+  ## ---------------------------------------------------------------------------
+  # httpRoute:
+  #   ## At least one Gateway (or listener) to attach to.
+  #   parentRefs:
+  #     - name: public-gateway
+  #       ## Default: this resource's namespace.
+  #       namespace: gateway-system
+  #       ## Listener name on the Gateway. Default: all listeners.
+  #       sectionName: https
+  #       ## Listener port. Default: all ports.
+  #       port: 443
+  #   ## Default: all hostnames the Gateway accepts.
+  #   hostnames:
+  #     - app.example.com
+  #   ## Default: a single "/" Prefix rule to the first port.
+  #   rules:
+  #     - path: /
+  #       ## Prefix | Exact
+  #       pathType: Prefix
+  #       ## Service port to route to. Default: the first port.
+  #       port: 443
+  #   annotations:
+  #     example.com/owner: platform
+  #   labels:
+  #     team: platform
+
+  ## ---------------------------------------------------------------------------
+  ## dnsRefreshInterval
+  ## How often hostname backends are re-resolved. If a lookup fails, the last
+  ## known addresses are kept. Default: the chart's dnsRefreshInterval (60s).
+  ## ---------------------------------------------------------------------------
+  # dnsRefreshInterval: 60s

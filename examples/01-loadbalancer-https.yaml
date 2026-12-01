@@ -1,0 +1,32 @@
+# Two web servers outside the cluster behind one LoadBalancer IP.
+# Each backend is checked with an HTTPS request every minute; a backend
+# that fails 3 checks in a row stops receiving traffic until it passes again.
+apiVersion: externalservices.io/v1alpha1
+kind: ExternalService
+metadata:
+  name: legacy-portal
+  namespace: default
+spec:
+  backends:
+    - name: web-1
+      address: 10.20.0.11
+    - name: web-2
+      address: 10.20.0.12
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8443
+  healthCheck:
+    type: HTTPS
+    path: /health
+    host: portal.example.com        # Host header and TLS SNI
+    expectedStatus: "200-299"
+    timeoutSeconds: 5
+    failureThreshold: 3
+    successThreshold: 2
+    schedule: "* * * * *"
+  service:
+    type: LoadBalancer
+    loadBalancerIP: 192.168.50.20   # MetalLB / kube-vip style
+    loadBalancerSourceRanges:
+      - 10.0.0.0/8

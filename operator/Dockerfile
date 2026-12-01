@@ -1,0 +1,18 @@
+# Builds the operator image. The same binary runs the health-check probes
+# ("/manager probe ..."), so only one image is needed.
+FROM golang:1.26 AS build
+WORKDIR /src
+COPY go.mod go.sum* ./
+COPY api/ api/
+COPY cmd/ cmd/
+COPY internal/ internal/
+# go.sum is created on the first build if it isn't committed yet.
+RUN go mod tidy && go mod download
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/manager ./cmd
+
+FROM gcr.io/distroless/static:nonroot
+COPY --from=build /out/manager /manager
+USER 65532:65532
+ENTRYPOINT ["/manager"]

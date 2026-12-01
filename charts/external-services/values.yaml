@@ -1,0 +1,127 @@
+# -- Operator image. Build it from ../../operator (see README) and push it to
+# your registry. The same image runs the health-check probes.
+image:
+  repository: ghcr.io/nadd3r/external-services-operator
+  # -- Defaults to the chart appVersion.
+  tag: "v0.0.5"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# -- Namespaces to watch for ExternalService resources. Empty (the default)
+# watches every namespace with cluster-wide RBAC. When set, the operator only
+# watches these namespaces and gets a RoleBinding in each one instead; the
+# namespaces must already exist.
+watchNamespaces: []
+#  - team-a
+#  - team-b
+
+crds:
+  # -- Install/upgrade the ExternalService CRD with the chart.
+  install: true
+  # -- Keep the CRD (and therefore every ExternalService) on helm uninstall.
+  keep: true
+
+replicaCount: 1
+
+leaderElection:
+  # -- Required when replicaCount > 1; harmless with one replica.
+  enabled: true
+
+# -- Log level: debug, info or error.
+logLevel: info
+
+# -- Default re-resolution interval for backends given as hostnames.
+# Overridable per resource with spec.dnsRefreshInterval.
+dnsRefreshInterval: 60s
+
+# -- Every ExternalService is reconciled at least this often.
+resyncInterval: 5m
+
+# Settings for the health-check pods the operator creates (one CronJob per
+# backend, in the ExternalService's namespace).
+healthCheckPods:
+  image:
+    # -- Defaults to the operator image. A custom image must provide the
+    # operator binary's "probe" subcommand.
+    repository: ""
+    tag: ""
+    pullPolicy: ""
+  # -- Pull secret names. They must exist in every namespace that has
+  # ExternalService resources.
+  imagePullSecrets: []
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  podLabels: {}
+  podAnnotations: {}
+  # -- Service account in the ExternalService namespace ("" = default).
+  # Its token is never mounted.
+  serviceAccountName: ""
+  # -- Seconds a missed schedule may still start late.
+  startingDeadlineSeconds: 60
+  # -- Finished health-check Jobs (and their pods) kept per backend. Older
+  # ones are deleted automatically by Kubernetes. Minimum 1. Health is tracked
+  # in the ExternalService status, so these don't affect the thresholds.
+  # Failed Jobs are also deleted as soon as a backend passes successThreshold
+  # checks in a row again. An ExternalService can override them under
+  # spec.healthCheck.
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+rbac:
+  create: true
+
+metrics:
+  enabled: true
+  port: 8080
+  service:
+    enabled: false
+    type: ClusterIP
+    annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  # The image's nonroot user (distroless 65532).
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}

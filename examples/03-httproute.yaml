@@ -1,0 +1,30 @@
+# Exposed through a Gateway API HTTPRoute attached to an existing Gateway.
+# Requires the Gateway API CRDs to be installed before the operator starts.
+apiVersion: externalservices.io/v1alpha1
+kind: ExternalService
+metadata:
+  name: docs-site
+  namespace: web
+spec:
+  backends:
+    - name: origin-a
+      address: 203.0.113.10
+    - name: origin-b
+      address: 203.0.113.11
+  ports:
+    - name: http
+      port: 80
+  healthCheck:
+    type: HTTP
+    path: /
+    expectedStatus: "200-399"
+  httpRoute:
+    parentRefs:
+      - name: public-gateway
+        namespace: gateway-system
+        sectionName: https
+    hostnames:
+      - docs.example.com
+    rules:
+      - path: /
+        pathType: Prefix

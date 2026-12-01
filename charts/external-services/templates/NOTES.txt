@@ -1,0 +1,32 @@
+The External-Services operator is installed in namespace {{ .Release.Namespace }}.
+
+Watching: {{ if .Values.watchNamespaces }}{{ join ", " .Values.watchNamespaces }}{{ else }}all namespaces{{ end }}
+
+Create an ExternalService, for example:
+
+  cat <<YAML | kubectl apply -f -
+  apiVersion: externalservices.io/v1alpha1
+  kind: ExternalService
+  metadata:
+    name: legacy-api
+    namespace: default
+  spec:
+    backends:
+      - name: primary
+        address: 10.0.0.10
+      - name: secondary
+        address: api.example.internal
+    ports:
+      - name: https
+        port: 443
+    healthCheck:
+      type: TCP
+    service:
+      type: LoadBalancer
+  YAML
+
+Then check it:
+
+  kubectl get extsvc -A
+  kubectl describe extsvc legacy-api
+  kubectl get endpointslices -l kubernetes.io/service-name=legacy-api -o wide

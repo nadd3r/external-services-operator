@@ -1,0 +1,22 @@
+# In-cluster access to an external PostgreSQL pair. Apps connect to
+# postgres-ext.data.svc:5432. TCP checks; no external exposure.
+apiVersion: externalservices.io/v1alpha1
+kind: ExternalService
+metadata:
+  name: postgres-ext
+  namespace: data
+spec:
+  backends:
+    - name: pg-primary
+      address: 10.30.0.5
+    - name: pg-replica
+      address: 10.30.0.6
+  ports:
+    - name: postgres
+      port: 5432
+  healthCheck:
+    type: TCP
+    failureThreshold: 2
+  service:
+    type: ClusterIP
+    sessionAffinity: ClientIP
