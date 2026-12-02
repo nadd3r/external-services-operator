@@ -76,13 +76,15 @@ func TestReferenceExampleOptionalSettingsAreValid(t *testing.T) {
 	e, ctx, _ := setup(t, setupOpts{})
 	full := uncommentOptional(readReference(t))
 	full = strings.Replace(full, "    type: ClusterIP\n", "    type: LoadBalancer\n", 1)
+	full = strings.Replace(full, "    type: TCP\n", "    type: HTTPS\n", 1) // tls requires HTTPS
 
 	es := &esv1.ExternalService{}
 	if err := yaml.UnmarshalStrict([]byte(full), es); err != nil {
 		t.Fatalf("uncommented reference is not valid YAML for the type: %v\n%s", err, full)
 	}
 	if es.Spec.Ingress == nil || es.Spec.HTTPRoute == nil || es.Spec.HealthCheck.Headers == nil ||
-		es.Spec.Ports[0].NodePort == 0 || es.Spec.DNSRefreshInterval == nil || es.Spec.Service.LoadBalancerClass == nil {
+		es.Spec.Ports[0].NodePort == 0 || es.Spec.DNSRefreshInterval == nil || es.Spec.Service.LoadBalancerClass == nil ||
+		es.Spec.HealthCheck.TLS == nil || es.Spec.HealthCheck.TLS.CABundle == nil || es.Spec.HealthCheck.TLS.ClientCertificateSecretName == "" {
 		t.Fatalf("uncommenting did not enable every optional setting: %+v", es.Spec)
 	}
 	es.Namespace = ns

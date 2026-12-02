@@ -51,9 +51,9 @@ First, build and push the operator image (one image serves as both the operator 
 
 ```bash
 cd operator
-make docker-build docker-push IMG=registry.example.com/platform/external-services-operator:0.4.1
+make docker-build docker-push IMG=registry.example.com/platform/external-services-operator:0.5.0
 # or multi-arch:
-make docker-buildx IMG=registry.example.com/platform/external-services-operator:0.4.1
+make docker-buildx IMG=registry.example.com/platform/external-services-operator:0.5.0
 ```
 
 The repository ships without a `go.sum`. The first `go mod tidy` (which the Dockerfile runs) creates it, and you should commit it afterwards so later builds are reproducible.
@@ -64,7 +64,7 @@ Then install the chart:
 helm install external-services ./charts/external-services \
   --namespace external-services --create-namespace \
   --set image.repository=registry.example.com/platform/external-services-operator \
-  --set image.tag=0.4.1
+  --set image.tag=0.5.0
 ```
 
 To restrict the operator to specific namespaces, pass a list. The operator then watches only those namespaces and gets a `RoleBinding` in each one instead of cluster-wide permissions. The namespaces must exist before you install.
@@ -176,6 +176,36 @@ The fastest detection time is about `failureThreshold` × 1 minute, because Kube
 
 Hostname backends are resolved by the operator every `dnsRefreshInterval`, and every returned IP goes into the EndpointSlice. If a lookup fails, the last known IPs are kept. A hostname backend is checked as a whole (the probe connects to the hostname), so all of its IPs share one health state.
 
+## HTTPS checks with internal CAs and client certificates
+
+HTTPS checks trust the public CAs built into the image. For backends with certificates from your organization's own CA, give the check the CA bundle instead of turning off verification with `insecureSkipVerify`:
+
+```yaml
+healthCheck:
+  type: HTTPS
+  host: portal.corp.internal        # name on the certificate (SNI + verification)
+  tls:
+    caBundle:
+      configMapName: corp-ca-bundle # or secretName: ...
+      key: ca.crt                   # PEM; root and intermediates may be concatenated
+    clientCertificateSecretName: probe-client-cert   # optional, for mTLS (kubernetes.io/tls Secret)
+```
+
+The bundle is trusted in addition to the public CAs. The ConfigMap or Secret must be in the `ExternalService`'s namespace. The operator never reads it: it's mounted read-only into the probe pod. If it's missing, or lacks the key, the check fails with a message naming the object (for example `CA bundle Secret "corp-ca" key "ca.crt" not found`). If a certificate doesn't verify, the message says whether to add a CA bundle or fix `healthCheck.host`. See `examples/05-https-internal-ca.yaml`.
+
+To trust your organization's CA everywhere, set it once in the chart:
+
+```yaml
+healthCheckPods:
+  defaultCABundle:
+    configMapName: corp-ca-bundle
+    key: ca.crt
+```
+
+Every HTTPS check that doesn't set its own `tls.caBundle` then uses it. It must exist in each namespace that has ExternalServices; cert-manager's trust-manager is a common way to copy one CA bundle into every namespace. Where it's missing, checks fall back to the public CAs only, rather than failing.
+
+These settings cover the health checks. Traffic itself isn't affected: the Service forwards TCP connections, so TLS runs end to end between clients and the backends. If an Ingress or Gateway terminates TLS and re-encrypts to an HTTPS backend, its trust of your internal CA is configured on that component. For Ingress this is through controller-specific annotations (`spec.ingress.annotations`); for Gateway API it's a `BackendTLSPolicy`.
+
 ## Chart values
 
 | Value | Default | Description |
@@ -187,6 +217,7 @@ Hostname backends are resolved by the operator every `dnsRefreshInterval`, and e
 | `logLevel` | `info` | `debug`, `info` or `error`. |
 | `dnsRefreshInterval`, `resyncInterval` | `60s`, `5m` | Operator-wide defaults. |
 | `healthCheckPods.successfulJobsHistoryLimit` / `failedJobsHistoryLimit` | `1` / `2` | Finished health-check Jobs kept per backend (minimum 1); older ones are deleted. Overridable per ExternalService. |
+| `healthCheckPods.defaultCABundle` | unset | Organization CA bundle (ConfigMap or Secret + key) trusted by HTTPS checks that don't set `tls.caBundle`. |
 | `healthCheckPods.*` | see values.yaml | Image override, pull secrets, resources, nodeSelector, tolerations, affinity, priorityClassName, labels/annotations, service account for probe pods. |
 | `metrics.enabled`, `metrics.service.enabled` | `true`, `false` | Prometheus metrics on `:8080`, optional Service. |
 | `resources`, `podSecurityContext`, `securityContext`, `nodeSelector`, `tolerations`, `affinity` | hardened defaults | Operator pod settings. |

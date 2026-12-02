@@ -9,6 +9,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
+
+	esv1 "github.com/external-services/operator/api/v1alpha1"
 )
 
 // ProbePod configures the pods that run health checks.
@@ -35,6 +37,11 @@ type ProbePod struct {
 	// ones are deleted. Defaults 1 and 2. ExternalServices can override them.
 	SuccessfulJobsHistoryLimit int32 `json:"successfulJobsHistoryLimit,omitempty"`
 	FailedJobsHistoryLimit     int32 `json:"failedJobsHistoryLimit,omitempty"`
+	// DefaultCABundle is trusted by every HTTPS check that doesn't set
+	// tls.caBundle (and doesn't skip verification). It must exist in each
+	// ExternalService namespace; where it doesn't, checks use the system
+	// roots only.
+	DefaultCABundle *esv1.CABundleSource `json:"defaultCABundle,omitempty"`
 }
 
 // Config is the operator configuration file.

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"sort"
 	"strconv"
@@ -325,7 +326,8 @@ func backendConfigHash(b esv1.Backend, hc esv1.HealthCheck) string {
 		Expect  string
 		TLSSkip bool
 		Timeout int32
-	}{b.Address, hc.Type, hc.Port, hc.Path, hc.Method, hc.Host, hc.Headers, hc.ExpectedStatus, hc.InsecureSkipVerify, hc.TimeoutSeconds})
+		TLS     *esv1.HealthCheckTLS `json:",omitempty"`
+	}{b.Address, hc.Type, hc.Port, hc.Path, hc.Method, hc.Host, hc.Headers, hc.ExpectedStatus, hc.InsecureSkipVerify, hc.TimeoutSeconds, hc.TLS})
 }
 
 func cronJobName(esName, backend string) string {
@@ -342,6 +344,71 @@ func cronJobName(esName, backend string) string {
 // at most 52 + 1 + 10 = 63 characters, the limit for a Job name.
 func initialJobName(cronJob, hash string) string {
 	return cronJob + "-" + hash
+}
+
+// Where TLS material is mounted in probe pods.
+const (
+	caMountDir         = "/etc/external-services/ca"
+	clientCertMountDir = "/etc/external-services/client-cert"
+)
+
+// probeTLS returns the volumes, mounts and probe arguments that give an
+// HTTPS check its CA bundle and client certificate. Volumes are optional, so
+// a missing Secret or ConfigMap doesn't block the pod; the probe reports it
+// as a failed check naming the object instead. The operator never reads them.
+func probeTLS(hc esv1.HealthCheck, pc config.ProbePod) ([]corev1.Volume, []corev1.VolumeMount, []string) {
+	if hc.Type != esv1.HealthCheckHTTPS {
+		return nil, nil, nil
+	}
+	var vols []corev1.Volume
+	var mounts []corev1.VolumeMount
+	var args []string
+
+	ca, defaultCA := (*esv1.CABundleSource)(nil), false
+	switch {
+	case hc.TLS != nil && hc.TLS.CABundle != nil:
+		ca = hc.TLS.CABundle
+	case pc.DefaultCABundle != nil && !hc.InsecureSkipVerify:
+		ca, defaultCA = pc.DefaultCABundle, true
+	}
+	if ca != nil {
+		key := ca.Key
+		if key == "" {
+			key = "ca.crt"
+		}
+		items := []corev1.KeyToPath{{Key: key, Path: "ca.crt"}}
+		vol := corev1.Volume{Name: "ca-bundle"}
+		var source string
+		if ca.SecretName != "" {
+			vol.Secret = &corev1.SecretVolumeSource{SecretName: ca.SecretName, Items: items, Optional: ptr.To(true), DefaultMode: ptr.To[int32](0o440)}
+			source = fmt.Sprintf("Secret %q key %q", ca.SecretName, key)
+		} else {
+			vol.ConfigMap = &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: ca.ConfigMapName},
+				Items:                items, Optional: ptr.To(true), DefaultMode: ptr.To[int32](0o444),
+			}
+			source = fmt.Sprintf("ConfigMap %q key %q", ca.ConfigMapName, key)
+		}
+		vols = append(vols, vol)
+		mounts = append(mounts, corev1.VolumeMount{Name: vol.Name, MountPath: caMountDir, ReadOnly: true})
+		args = append(args, "--ca-file="+caMountDir+"/ca.crt", "--ca-source="+source)
+		if defaultCA {
+			args = append(args, "--ca-optional")
+		}
+	}
+	if hc.TLS != nil && hc.TLS.ClientCertificateSecretName != "" {
+		name := hc.TLS.ClientCertificateSecretName
+		vols = append(vols, corev1.Volume{Name: "client-cert", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
+			SecretName: name, Optional: ptr.To(true), DefaultMode: ptr.To[int32](0o440),
+			Items: []corev1.KeyToPath{{Key: corev1.TLSCertKey, Path: "tls.crt"}, {Key: corev1.TLSPrivateKeyKey, Path: "tls.key"}},
+		}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "client-cert", MountPath: clientCertMountDir, ReadOnly: true})
+		args = append(args,
+			"--cert-file="+clientCertMountDir+"/tls.crt",
+			"--key-file="+clientCertMountDir+"/tls.key",
+			fmt.Sprintf("--cert-source=Secret %q", name))
+	}
+	return vols, mounts, args
 }
 
 func probeArgs(b esv1.Backend, hc esv1.HealthCheck) []string {
@@ -385,6 +452,7 @@ func desiredCronJobSpec(es *esv1.ExternalService, b esv1.Backend, hc esv1.Health
 		failed = *hc.FailedJobsHistoryLimit
 	}
 	successful, failed = max(successful, 1), max(failed, 1)
+	tlsVolumes, tlsMounts, tlsArgs := probeTLS(hc, pc)
 	jobLabels := mergeMaps(pc.PodLabels, baseLabels(es, "healthcheck"), map[string]string{
 		LabelBackend:    b.Name,
 		LabelConfigHash: hash,
@@ -416,14 +484,17 @@ func desiredCronJobSpec(es *esv1.ExternalService, b esv1.Backend, hc esv1.Health
 							RunAsNonRoot:   ptr.To(true),
 							RunAsUser:      ptr.To[int64](65532), // the image's nonroot user
 							RunAsGroup:     ptr.To[int64](65532),
+							FSGroup:        ptr.To[int64](65532), // lets the probe read 0440 Secret files
 							SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 						},
+						Volumes: tlsVolumes,
 						Containers: []corev1.Container{{
 							Name:                     "probe",
 							Image:                    pc.Image,
 							ImagePullPolicy:          pc.ImagePullPolicy,
 							Command:                  pc.Command,
-							Args:                     probeArgs(b, hc),
+							Args:                     append(probeArgs(b, hc), tlsArgs...),
+							VolumeMounts:             tlsMounts,
 							Resources:                pc.Resources,
 							TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 							SecurityContext: &corev1.SecurityContext{

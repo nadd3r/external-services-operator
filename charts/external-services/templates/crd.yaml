@@ -168,8 +168,9 @@ spec:
                       backend address.
                     type: string
                   insecureSkipVerify:
-                    description: InsecureSkipVerify disables TLS certificate verification
-                      for HTTPS checks.
+                    description: |-
+                      InsecureSkipVerify disables TLS certificate verification for HTTPS
+                      checks. Prefer tls.caBundle to trust an internal CA instead.
                     type: boolean
                   method:
                     default: GET
@@ -224,6 +225,46 @@ spec:
                     maximum: 50
                     minimum: 1
                     type: integer
+                  tls:
+                    description: |-
+                      TLS configures certificates for HTTPS checks: an internal CA to trust
+                      and an optional client certificate for backends that require mTLS.
+                    properties:
+                      caBundle:
+                        description: |-
+                          CABundle holds PEM CA certificates to trust, for example your
+                          organization's internal root and intermediate CAs. They are trusted in
+                          addition to the public CAs in the image. Defaults to the chart's
+                          healthCheckPods.defaultCABundle, if set.
+                        properties:
+                          configMapName:
+                            description: |-
+                              ConfigMapName holding the bundle (for example one distributed by
+                              cert-manager trust-manager).
+                            maxLength: 253
+                            type: string
+                          key:
+                            default: ca.crt
+                            description: Key in the ConfigMap or Secret that contains
+                              the PEM bundle.
+                            maxLength: 253
+                            type: string
+                          secretName:
+                            description: SecretName holding the bundle.
+                            maxLength: 253
+                            type: string
+                        type: object
+                        x-kubernetes-validations:
+                        - message: set exactly one of configMapName or secretName
+                          rule: has(self.configMapName) != has(self.secretName)
+                      clientCertificateSecretName:
+                        description: |-
+                          ClientCertificateSecretName is a kubernetes.io/tls Secret (keys
+                          tls.crt and tls.key) presented to backends that require client
+                          certificates (mTLS).
+                        maxLength: 253
+                        type: string
+                    type: object
                   type:
                     default: TCP
                     description: HealthCheckType selects the probe used against each
@@ -237,6 +278,12 @@ spec:
                 x-kubernetes-validations:
                 - message: path must start with /
                   rule: '!has(self.path) || self.path.startsWith(''/'')'
+                - message: tls requires type HTTPS
+                  rule: '!has(self.tls) || self.type == ''HTTPS'''
+                - message: tls.caBundle has no effect with insecureSkipVerify; remove
+                    one of them
+                  rule: '!(has(self.insecureSkipVerify) && self.insecureSkipVerify
+                    && has(self.tls) && has(self.tls.caBundle))'
               httpRoute:
                 description: |-
                   HTTPRoute, when set, creates a Gateway API HTTPRoute attached to an

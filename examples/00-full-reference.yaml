@@ -29,14 +29,14 @@ spec:
     - name: server-1
       ## IPv4 address, IPv6 address or DNS hostname (max 253 chars). Hostnames
       ## are resolved by the operator; every returned IP is added.
-      address: 192.168.24.20
+      address: 10.0.0.10
       ## false drains the backend: it stays defined but receives no traffic
       ## and is not health checked.
       enabled: true
 
     - name: server-2
       address: server-2.example.internal
-      enabled: false
+      enabled: true
 
   ## ---------------------------------------------------------------------------
   ## ports (required, 1-20)
@@ -49,7 +49,7 @@ spec:
       ## Port the Service listens on (1-65535).
       port: 443
       ## Port on the backends. Default: the same as `port`.
-      targetPort: 444
+      # targetPort: 443
       ## TCP | UDP | SCTP
       protocol: TCP
       ## Application protocol hint for ingress/gateway implementations, e.g.
@@ -71,7 +71,7 @@ spec:
     ## false: no checks; enabled backends get traffic immediately and always.
     enabled: true
     ## TCP (connect) | HTTP | HTTPS
-    type: HTTPS
+    type: TCP
     ## Cron schedule. Kubernetes CronJobs run at most once per minute.
     schedule: "* * * * *"
     ## Port to probe. Default: the first port's targetPort.
@@ -103,8 +103,23 @@ spec:
     ## Extra request headers. No default.
     # headers:
     #   X-Health-Check: external-services
-    ## HTTPS only: skip certificate verification.
-    insecureSkipVerify: true
+    ## HTTPS only: skip certificate verification. Prefer tls.caBundle.
+    insecureSkipVerify: false
+    ## HTTPS only: certificates for backends using internal (organization)
+    ## CAs or requiring client certificates. Objects must be in this
+    ## namespace; they're mounted into the probe pod (the operator never
+    ## reads them). If one is missing, the check fails and says which.
+    # tls:
+    #   ## PEM CA certificates trusted in addition to the public CAs. Set
+    #   ## configMapName OR secretName. Default: the chart's
+    #   ## healthCheckPods.defaultCABundle, if set.
+    #   caBundle:
+    #     configMapName: corp-ca-bundle
+    #     # secretName: corp-ca
+    #     ## Key holding the PEM bundle.
+    #     key: ca.crt
+    #   ## kubernetes.io/tls Secret (tls.crt, tls.key) presented for mTLS.
+    #   clientCertificateSecretName: probe-client-cert
 
   ## ---------------------------------------------------------------------------
   ## service - how the cluster listens for the traffic
