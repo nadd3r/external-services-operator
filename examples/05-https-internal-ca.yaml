@@ -1,0 +1,36 @@
+# HTTPS backends whose certificates come from an internal (organization) CA,
+# one of which also requires a client certificate (mTLS).
+#
+# Create the objects in the same namespace first, for example:
+#   kubectl -n intranet create configmap corp-ca-bundle --from-file=ca.crt=corp-root-and-intermediates.pem
+#   kubectl -n intranet create secret tls probe-client-cert --cert=probe.crt --key=probe.key
+#
+# To trust the CA in every namespace instead, set the chart value
+# healthCheckPods.defaultCABundle (for example to a ConfigMap distributed by
+# cert-manager trust-manager) and leave tls.caBundle out.
+apiVersion: externalservices.io/v1alpha1
+kind: ExternalService
+metadata:
+  name: intranet-portal
+  namespace: intranet
+spec:
+  backends:
+    - name: app-1
+      address: 10.40.0.21
+    - name: app-2
+      address: 10.40.0.22
+  ports:
+    - name: https
+      port: 443
+  healthCheck:
+    type: HTTPS
+    path: /healthz
+    # The name on the backends' certificates (used for SNI and verification).
+    host: portal.corp.internal
+    tls:
+      caBundle:
+        configMapName: corp-ca-bundle
+        key: ca.crt
+      clientCertificateSecretName: probe-client-cert
+  service:
+    type: LoadBalancer

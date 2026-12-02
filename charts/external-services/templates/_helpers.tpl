@@ -72,5 +72,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- with $hc.podLabels }}{{ $_ := set $probe "podLabels" . }}{{ end }}
 {{- with $hc.podAnnotations }}{{ $_ := set $probe "podAnnotations" . }}{{ end }}
 {{- with $hc.serviceAccountName }}{{ $_ := set $probe "serviceAccountName" . }}{{ end }}
+{{- with $hc.defaultCABundle }}
+{{- if and .configMapName .secretName }}
+{{- fail "healthCheckPods.defaultCABundle: set configMapName or secretName, not both" }}
+{{- end }}
+{{- if .configMapName }}
+{{- $_ := set $probe "defaultCABundle" (dict "configMapName" .configMapName "key" (default "ca.crt" .key)) }}
+{{- else if .secretName }}
+{{- $_ := set $probe "defaultCABundle" (dict "secretName" .secretName "key" (default "ca.crt" .key)) }}
+{{- end }}
+{{- end }}
 {{- dict "probe" $probe "dnsRefreshInterval" .Values.dnsRefreshInterval "resyncInterval" .Values.resyncInterval | toYaml }}
 {{- end }}

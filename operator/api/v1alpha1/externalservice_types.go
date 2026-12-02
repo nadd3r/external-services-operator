@@ -123,6 +123,8 @@ const (
 // in a row. The first check runs immediately when a backend is added or its
 // address changes; later checks follow Schedule.
 // +kubebuilder:validation:XValidation:rule="!has(self.path) || self.path.startsWith('/')",message="path must start with /"
+// +kubebuilder:validation:XValidation:rule="!has(self.tls) || self.type == 'HTTPS'",message="tls requires type HTTPS"
+// +kubebuilder:validation:XValidation:rule="!(has(self.insecureSkipVerify) && self.insecureSkipVerify && has(self.tls) && has(self.tls.caBundle))",message="tls.caBundle has no effect with insecureSkipVerify; remove one of them"
 type HealthCheck struct {
 	// Enabled set to false skips health checking; every enabled backend is
 	// then marked ready immediately and always. Turning checks on for
@@ -174,9 +176,15 @@ type HealthCheck struct {
 	// +optional
 	ExpectedStatus string `json:"expectedStatus,omitempty"`
 
-	// InsecureSkipVerify disables TLS certificate verification for HTTPS checks.
+	// InsecureSkipVerify disables TLS certificate verification for HTTPS
+	// checks. Prefer tls.caBundle to trust an internal CA instead.
 	// +optional
 	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
+
+	// TLS configures certificates for HTTPS checks: an internal CA to trust
+	// and an optional client certificate for backends that require mTLS.
+	// +optional
+	TLS *HealthCheckTLS `json:"tls,omitempty"`
 
 	// TimeoutSeconds for a single probe.
 	// +kubebuilder:validation:Minimum=1
@@ -221,6 +229,47 @@ type HealthCheck struct {
 	// +kubebuilder:default=1
 	// +optional
 	SuccessThreshold int32 `json:"successThreshold,omitempty"`
+}
+
+// HealthCheckTLS configures certificates for HTTPS health checks. The
+// referenced Secrets and ConfigMaps must be in the ExternalService's
+// namespace. They are mounted into the probe pod; the operator itself never
+// reads them. If one is missing, the check fails with a message saying which.
+type HealthCheckTLS struct {
+	// CABundle holds PEM CA certificates to trust, for example your
+	// organization's internal root and intermediate CAs. They are trusted in
+	// addition to the public CAs in the image. Defaults to the chart's
+	// healthCheckPods.defaultCABundle, if set.
+	// +optional
+	CABundle *CABundleSource `json:"caBundle,omitempty"`
+
+	// ClientCertificateSecretName is a kubernetes.io/tls Secret (keys
+	// tls.crt and tls.key) presented to backends that require client
+	// certificates (mTLS).
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	ClientCertificateSecretName string `json:"clientCertificateSecretName,omitempty"`
+}
+
+// CABundleSource points at PEM CA certificates in a ConfigMap or Secret.
+// +kubebuilder:validation:XValidation:rule="has(self.configMapName) != has(self.secretName)",message="set exactly one of configMapName or secretName"
+type CABundleSource struct {
+	// ConfigMapName holding the bundle (for example one distributed by
+	// cert-manager trust-manager).
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	ConfigMapName string `json:"configMapName,omitempty"`
+
+	// SecretName holding the bundle.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	SecretName string `json:"secretName,omitempty"`
+
+	// Key in the ConfigMap or Secret that contains the PEM bundle.
+	// +kubebuilder:default="ca.crt"
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Key string `json:"key,omitempty"`
 }
 
 // ServiceConfig controls the generated Service.

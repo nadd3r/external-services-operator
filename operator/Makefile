@@ -1,4 +1,4 @@
-IMG ?= ghcr.io/example/external-services-operator:0.4.1
+IMG ?= ghcr.io/example/external-services-operator:0.5.0
 PLATFORMS ?= linux/amd64,linux/arm64
 CONTROLLER_GEN_VERSION ?= v0.23.0
 CONTROLLER_GEN ?= $(shell go env GOPATH)/bin/controller-gen

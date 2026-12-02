@@ -1,0 +1,27 @@
+# Accepted Trivy findings for this repository, each with the reason it is
+# accepted. Used by `make trivy-config` (trivy config --ignorefile ...).
+# Review these when the chart or Dockerfile changes.
+misconfigurations:
+  - id: KSV-0056
+    paths: ["**/templates/rbac.yaml"]
+    statement: >-
+      The operator exists to create and update Services, EndpointSlices and
+      Ingresses for ExternalService resources. Set watchNamespaces to replace
+      the ClusterRoleBinding with RoleBindings in only those namespaces.
+  - id: KSV-0048
+    paths: ["**/templates/rbac.yaml"]
+    statement: >-
+      Needed to manage health-check CronJobs, create a backend's immediate
+      first-check Job, delete failed check Jobs once a backend recovers, and
+      read probe results from finished pods (get/list only). It has no access
+      to Deployments, StatefulSets or DaemonSets.
+  - id: DS-0026
+    paths: ["**/Dockerfile"]
+    statement: >-
+      Kubernetes ignores Docker HEALTHCHECK. The chart defines liveness and
+      readiness probes on /healthz and /readyz instead.
+  - id: KSV-0125
+    paths: ["**/templates/deployment.yaml"]
+    statement: >-
+      Flags the placeholder image registry. Remove this entry if your policy
+      requires Trivy to verify your registry is on its trusted list.
