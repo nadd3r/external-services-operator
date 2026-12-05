@@ -5,8 +5,8 @@ description: >-
   outside the cluster through a Service, LoadBalancer, Ingress or HTTPRoute,
   with per-backend health checks that mark failing backends unready.
 type: application
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.6.0
+appVersion: "0.0.6"
 kubeVersion: ">=1.29.0-0"
 keywords:
   - external-service

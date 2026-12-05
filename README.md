@@ -51,9 +51,9 @@ First, build and push the operator image (one image serves as both the operator 
 
 ```bash
 cd operator
-make docker-build docker-push IMG=registry.example.com/platform/external-services-operator:0.5.0
+make docker-build docker-push IMG=registry.example.com/platform/external-services-operator:0.6.0
 # or multi-arch:
-make docker-buildx IMG=registry.example.com/platform/external-services-operator:0.5.0
+make docker-buildx IMG=registry.example.com/platform/external-services-operator:0.6.0
 ```
 
 The repository ships without a `go.sum`. The first `go mod tidy` (which the Dockerfile runs) creates it, and you should commit it afterwards so later builds are reproducible.
@@ -64,7 +64,7 @@ Then install the chart:
 helm install external-services ./charts/external-services \
   --namespace external-services --create-namespace \
   --set image.repository=registry.example.com/platform/external-services-operator \
-  --set image.tag=0.5.0
+  --set image.tag=0.0.6
 ```
 
 To restrict the operator to specific namespaces, pass a list. The operator then watches only those namespaces and gets a `RoleBinding` in each one instead of cluster-wide permissions. The namespaces must exist before you install.
@@ -206,6 +206,51 @@ Every HTTPS check that doesn't set its own `tls.caBundle` then uses it. It must 
 
 These settings cover the health checks. Traffic itself isn't affected: the Service forwards TCP connections, so TLS runs end to end between clients and the backends. If an Ingress or Gateway terminates TLS and re-encrypts to an HTTPS backend, its trust of your internal CA is configured on that component. For Ingress this is through controller-specific annotations (`spec.ingress.annotations`); for Gateway API it's a `BackendTLSPolicy`.
 
+## Monitoring and alerting
+
+The operator serves Prometheus metrics on port 8080 (`metrics.port`). Besides the standard controller-runtime and Go metrics, it publishes the health of every backend:
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `externalservices_backend_health` | `namespace`, `externalservice`, `backend`, `state` | 1 for the backend's current state, 0 for the others: `Healthy`, `Unhealthy`, `Unknown` (awaiting first check), `Disabled` (drained), `Unchecked` (checks off). **Alert on this.** |
+| `externalservices_backend_up` | ... `backend`, `address` | 1 if the backend receives traffic. Also 0 while drained or pending, so it isn't a good alert on its own. |
+| `externalservices_backend_consecutive_failures` | ... `backend` | Failed checks in a row. |
+| `externalservices_backend_last_check_timestamp_seconds` | ... `backend` | When the newest check finished. Absent for drained or unchecked backends. |
+| `externalservices_backend_checks_total` | ... `backend`, `result` | Checks counted, `success` or `failure`. |
+| `externalservices_state` | `namespace`, `externalservice`, `state` | 1 for the resource's STATUS: `Pending`, `Healthy`, `Degraded`, `Unavailable`, `Error`. |
+| `externalservices_backends` / `externalservices_backends_ready` | `namespace`, `externalservice` | Backends configured / receiving traffic. |
+
+`namespace` is the ExternalService's namespace. Series are removed when a backend or ExternalService is deleted. With more than one replica, only the leader publishes `externalservices_*`.
+
+With the Prometheus Operator (for example kube-prometheus-stack), enable the ServiceMonitor and alert rules:
+
+```yaml
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack    # whatever your Prometheus selects on
+  prometheusRule:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+    additionalAlertLabels:
+      team: platform                    # optional, for Alertmanager routing
+```
+
+The ServiceMonitor uses `honorLabels: true`, so the metrics keep their `namespace` label instead of Prometheus replacing it with the operator's namespace. If you write your own scrape config, set `honor_labels: true` too.
+
+| Alert | Default | Fires when |
+|---|---|---|
+| `ExternalServiceBackendUnhealthy` | warning, 5m | A backend failed `failureThreshold` checks in a row and is out of rotation. |
+| `ExternalServiceUnavailable` | critical, 2m | No backend of an ExternalService can receive traffic. |
+| `ExternalServiceBackendPending` | warning, 15m | A backend hasn't passed its first check (never reachable, probe pods can't start, or DNS fails). |
+| `ExternalServiceHealthChecksStale` | warning, 5m | No check result for 15 minutes (`staleAfterSeconds`). Raise it if you use schedules slower than every few minutes. |
+| `ExternalServiceReconcileError` | warning, 10m | The operator can't create or update an ExternalService's resources. |
+| `ExternalServicesOperatorDown` | critical, 10m | Prometheus can't scrape the operator, so the other alerts can't fire. |
+
+Each alert can be turned off or retuned under `metrics.prometheusRule.alerts`, and extra rules can go in `additionalRules`. Alerts aggregate away the operator pod's labels, so they don't reset when the operator restarts or fails over. Drained backends never alert. `make test-alerts` runs promtool unit tests for every alert (see `test/alerts/alerts_test.yaml`).
+
 ## Chart values
 
 | Value | Default | Description |
@@ -219,7 +264,9 @@ These settings cover the health checks. Traffic itself isn't affected: the Servi
 | `healthCheckPods.successfulJobsHistoryLimit` / `failedJobsHistoryLimit` | `1` / `2` | Finished health-check Jobs kept per backend (minimum 1); older ones are deleted. Overridable per ExternalService. |
 | `healthCheckPods.defaultCABundle` | unset | Organization CA bundle (ConfigMap or Secret + key) trusted by HTTPS checks that don't set `tls.caBundle`. |
 | `healthCheckPods.*` | see values.yaml | Image override, pull secrets, resources, nodeSelector, tolerations, affinity, priorityClassName, labels/annotations, service account for probe pods. |
-| `metrics.enabled`, `metrics.service.enabled` | `true`, `false` | Prometheus metrics on `:8080`, optional Service. |
+| `metrics.enabled`, `metrics.service.enabled` | `true`, `false` | Prometheus metrics on `:8080`, optional Service (created automatically for the ServiceMonitor). |
+| `metrics.serviceMonitor.*` | disabled | Prometheus Operator ServiceMonitor: `labels`, `interval`, `scrapeTimeout`, `relabelings`, `metricRelabelings`, `namespace`. |
+| `metrics.prometheusRule.*` | disabled | Alert rules (table above): per-alert `enabled`/`for`/`severity`, `labels`, `additionalAlertLabels`, `additionalRules`, `namespace`. |
 | `resources`, `podSecurityContext`, `securityContext`, `nodeSelector`, `tolerations`, `affinity` | hardened defaults | Operator pod settings. |
 
 ## Things to know
@@ -256,6 +303,7 @@ cd operator
 make generate manifests   # after changing api/v1alpha1 types (regenerates CRD + chart copy)
 make test                 # unit tests: health logic, probes, full reconcile against a fake API server
 make test-integration     # real kube-apiserver + Job/CronJob controllers (see the Makefile for env vars)
+make test-alerts          # promtool unit tests for the PrometheusRule alerts
 make run                  # run locally against your kubeconfig
 make helm-lint
 ```

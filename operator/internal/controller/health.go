@@ -47,6 +47,8 @@ type healthState struct {
 	// The last check already counted; only later results are applied.
 	LastFinished time.Time
 	LastJob      string
+	// Results counted by the latest evaluateHealth call (not persisted).
+	NewSuccesses, NewFailures int
 }
 
 // after reports whether check r finished after the last counted check.
@@ -75,6 +77,7 @@ func (s healthState) after(r checkResult) bool {
 // enabling health checks does not interrupt traffic.
 func evaluateHealth(prev healthState, results []checkResult, failureThreshold, successThreshold int32) (healthState, *checkResult) {
 	st := prev
+	st.NewSuccesses, st.NewFailures = 0, 0
 	switch st.Health {
 	case esv1.HealthHealthy, esv1.HealthUnhealthy:
 	case esv1.HealthUnchecked:
@@ -104,12 +107,14 @@ func evaluateHealth(prev healthState, results []checkResult, failureThreshold, s
 			continue
 		}
 		if r.Success {
+			st.NewSuccesses++
 			st.Successes++
 			st.Failures = 0
 			if st.Successes >= successThreshold {
 				st.Health = esv1.HealthHealthy
 			}
 		} else {
+			st.NewFailures++
 			st.Failures++
 			st.Successes = 0
 			if st.Failures >= failureThreshold {

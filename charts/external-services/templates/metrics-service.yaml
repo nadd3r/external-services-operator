@@ -1,4 +1,4 @@
-{{- if and .Values.metrics.enabled .Values.metrics.service.enabled }}
+{{- if and .Values.metrics.enabled (or .Values.metrics.service.enabled .Values.metrics.serviceMonitor.enabled) }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -6,6 +6,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "external-services.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
   {{- with .Values.metrics.service.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -18,4 +19,5 @@ spec:
     - name: metrics
       port: {{ .Values.metrics.port }}
       targetPort: metrics
+      protocol: TCP
 {{- end }}

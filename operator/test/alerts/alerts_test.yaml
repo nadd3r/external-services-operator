@@ -1,0 +1,173 @@
+# promtool unit tests for the chart's PrometheusRule (run: make test-alerts).
+# The rules are rendered from the chart with release "es" in namespace
+# "platform". Series carry a "pod" label like a real scrape; several tests
+# switch pods mid-way to show alerts survive an operator restart/failover.
+rule_files:
+  - ../../bin/alert-rules.yaml
+evaluation_interval: 1m
+
+tests:
+  # --- Unhealthy backend: fires after 5m, survives failover, and neither a
+  # healthy nor a pending backend triggers it.
+  - interval: 1m
+    input_series:
+      - series: 'externalservices_backend_health{namespace="web",externalservice="docs",backend="a",state="Unhealthy",pod="op-1"}'
+        values: '0 0 1 1 1 1 _x10'
+      - series: 'externalservices_backend_health{namespace="web",externalservice="docs",backend="a",state="Unhealthy",pod="op-2"}'
+        values: '_x6 1x10'
+      - series: 'externalservices_backend_health{namespace="web",externalservice="docs",backend="b",state="Unhealthy",pod="op-1"}'
+        values: '0x15'
+      - series: 'externalservices_backend_health{namespace="web",externalservice="docs",backend="c",state="Unknown",pod="op-1"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ExternalServiceBackendUnhealthy
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: ExternalServiceBackendUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web, externalservice: docs, backend: a}
+            exp_annotations:
+              summary: "Backend a of web/docs is failing health checks"
+              description: "The backend failed its health check failureThreshold times in a row and is no longer receiving traffic. Run: kubectl -n web describe externalservice docs"
+
+  # --- Recovery: the alert clears once the backend is healthy again.
+  - interval: 1m
+    input_series:
+      - series: 'externalservices_backend_health{namespace="web",externalservice="docs",backend="a",state="Unhealthy",pod="op-1"}'
+        values: '1x8 0x5'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: ExternalServiceBackendUnhealthy
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web, externalservice: docs, backend: a}
+            exp_annotations:
+              summary: "Backend a of web/docs is failing health checks"
+              description: "The backend failed its health check failureThreshold times in a row and is no longer receiving traffic. Run: kubectl -n web describe externalservice docs"
+      - eval_time: 10m
+        alertname: ExternalServiceBackendUnhealthy
+        exp_alerts: []
+
+  # --- Whole service unavailable: critical after 2m; Degraded doesn't fire it.
+  - interval: 1m
+    input_series:
+      - series: 'externalservices_state{namespace="web",externalservice="docs",state="Unavailable",pod="op-1"}'
+        values: '0 1x10'
+      - series: 'externalservices_state{namespace="web",externalservice="api",state="Unavailable",pod="op-1"}'
+        values: '0x10'
+      - series: 'externalservices_state{namespace="web",externalservice="api",state="Degraded",pod="op-1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ExternalServiceUnavailable
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ExternalServiceUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: web, externalservice: docs}
+            exp_annotations:
+              summary: "web/docs has no backends receiving traffic"
+              description: "Every backend is failing, drained or unresolvable, so connections to the Service fail. Run: kubectl -n web describe externalservice docs"
+
+  # --- Pending: a backend that never passes its first check, after 15m.
+  - interval: 1m
+    input_series:
+      - series: 'externalservices_backend_health{namespace="web",externalservice="docs",backend="new",state="Unknown",pod="op-1"}'
+        values: '1x20'
+      - series: 'externalservices_backend_health{namespace="web",externalservice="docs",backend="quick",state="Unknown",pod="op-1"}'
+        values: '1x3 0x17'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ExternalServiceBackendPending
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: ExternalServiceBackendPending
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web, externalservice: docs, backend: new}
+            exp_annotations:
+              summary: "Backend new of web/docs has not passed a health check yet"
+              description: "The backend receives no traffic until its first successful check. If the check fails, its probe pods can't start, or its hostname doesn't resolve, it stays pending. Check the health-check Jobs: kubectl -n web get jobs -l externalservices.io/name=docs,externalservices.io/backend=new"
+
+  # --- Stale checks: results stop arriving after minute 10 (last check at
+  # 600s). Stale once time() - 600 > 900 (after 25m), firing 5m later.
+  - interval: 1m
+    input_series:
+      - series: 'externalservices_backend_last_check_timestamp_seconds{namespace="web",externalservice="docs",backend="stuck",pod="op-1"}'
+        values: '0+60x10 600x30'
+      - series: 'externalservices_backend_last_check_timestamp_seconds{namespace="web",externalservice="docs",backend="fresh",pod="op-1"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: ExternalServiceHealthChecksStale
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: ExternalServiceHealthChecksStale
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web, externalservice: docs, backend: stuck}
+            exp_annotations:
+              summary: "No health-check result for backend stuck of web/docs in 21m 0s"
+              description: "Its health state may be out of date. Check that the backend's CronJob is running and its pods can be scheduled: kubectl -n web get cronjobs,jobs -l externalservices.io/name=docs"
+
+  # --- Reconcile errors persisting 10m.
+  - interval: 1m
+    input_series:
+      - series: 'externalservices_state{namespace="web",externalservice="docs",state="Error",pod="op-1"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: ExternalServiceReconcileError
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ExternalServiceReconcileError
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: web, externalservice: docs}
+            exp_annotations:
+              summary: "The operator can't reconcile web/docs"
+              description: "Creating or updating one of its resources failed; the reason is in the Ready condition: kubectl -n web describe externalservice docs"
+
+  # --- Operator not scraped: up drops to 0 at minute 5; fires 10m later.
+  # Another job's up series doesn't count.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="es-external-services-metrics",namespace="platform",pod="op-1"}'
+        values: '1x4 0x20'
+      - series: 'up{job="something-else",namespace="platform",pod="x"}'
+        values: '1x25'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ExternalServicesOperatorDown
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: ExternalServicesOperatorDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: es-external-services-metrics, namespace: platform}
+            exp_annotations:
+              summary: "The External-Services operator is not being scraped"
+              description: "Backend health metrics are missing, so the other External-Services alerts can't fire, and backends aren't being health checked or updated."
+
+  # --- Operator never scraped at all (e.g. ServiceMonitor not selected by
+  # Prometheus): fires with the job and namespace labels.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="something-else",namespace="platform",pod="x"}'
+        values: '1x15'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: ExternalServicesOperatorDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: es-external-services-metrics, namespace: platform}
+            exp_annotations:
+              summary: "The External-Services operator is not being scraped"
+              description: "Backend health metrics are missing, so the other External-Services alerts can't fire, and backends aren't being health checked or updated."
+
+  # --- One of two replicas down (the other still scraped): no alert.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="es-external-services-metrics",namespace="platform",pod="op-1"}'
+        values: '0x20'
+      - series: 'up{job="es-external-services-metrics",namespace="platform",pod="op-2"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ExternalServicesOperatorDown
+        exp_alerts: []
