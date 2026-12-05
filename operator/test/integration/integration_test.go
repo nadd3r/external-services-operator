@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 
@@ -59,7 +61,9 @@ type env struct {
 // setup starts the API server, kube-controller-manager and the operator.
 // extraCRDs are additional CRD directories (e.g. the Gateway API).
 type setupOpts struct {
-	extraCRDs []string
+	// metricsAddr serves the operator's /metrics there ("" disables it).
+	metricsAddr string
+	extraCRDs   []string
 	// clusterRole is a file with the chart's rendered ClusterRole. When set,
 	// the operator runs as a user bound only to that role, as in a cluster.
 	clusterRole string
@@ -119,7 +123,7 @@ func setup(t *testing.T, o setupOpts) (*env, context.Context, bool) {
 	mgr, err := ctrl.NewManager(opRest, ctrl.Options{
 		Scheme:  scheme,
 		Cache:   controller.CacheOptions(nil),
-		Metrics: metricsserver.Options{BindAddress: "0"},
+		Metrics: metricsserver.Options{BindAddress: metricsAddrOrOff(o.metricsAddr)},
 		// Each test starts its own manager in the same process.
 		Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
 	})
@@ -133,6 +137,7 @@ func setup(t *testing.T, o setupOpts) (*env, context.Context, bool) {
 		Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Scheme: scheme,
 		Recorder: mgr.GetEventRecorder("test"), Config: opCfg, Resolver: net.DefaultResolver,
 		HTTPRouteAvailable: mapErr == nil,
+		Metrics:            sharedMetrics(),
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
@@ -562,4 +567,15 @@ func logTable(t *testing.T, e *env, title string) {
 	for _, r := range tbl.Rows {
 		t.Logf("  %v", r.Cells)
 	}
+}
+
+// The metrics registry is process-wide, so every test's operator shares one
+// Metrics (registering twice would panic).
+var sharedMetrics = sync.OnceValue(func() *controller.Metrics { return controller.NewMetrics(ctrlmetrics.Registry) })
+
+func metricsAddrOrOff(a string) string {
+	if a == "" {
+		return "0"
+	}
+	return a
 }

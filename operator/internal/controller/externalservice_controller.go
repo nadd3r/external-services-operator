@@ -58,6 +58,8 @@ type ExternalServiceReconciler struct {
 	Config             *config.Config
 	Resolver           Resolver
 	HTTPRouteAvailable bool
+	// Metrics, if set, publishes backend health for Prometheus.
+	Metrics *Metrics
 }
 
 // Reconcile brings the Service, EndpointSlices, health-check CronJobs,
@@ -68,6 +70,9 @@ func (r *ExternalServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	es := &esv1.ExternalService{}
 	if err := r.Get(ctx, req.NamespacedName, es); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.Metrics.Forget(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !es.DeletionTimestamp.IsZero() {
@@ -86,6 +91,7 @@ func (r *ExternalServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	var endpoints []endpointState
 	backends := make([]esv1.BackendStatus, 0, len(es.Spec.Backends))
 	wantCronJobs := map[string]bool{}
+	newChecks := map[string]checkCounts{}
 	usesDNS := false
 
 	for _, b := range es.Spec.Backends {
@@ -145,6 +151,7 @@ func (r *ExternalServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 					errs = append(errs, err)
 				}
 			}
+			newChecks[b.Name] = checkCounts{Success: next.NewSuccesses, Failure: next.NewFailures}
 			st.Health = next.Health
 			st.ConsecutiveSuccesses = next.Successes
 			st.ConsecutiveFailures = next.Failures
@@ -199,10 +206,14 @@ func (r *ExternalServiceReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	reconcileErr := errors.Join(errs...)
 	if err := r.updateStatus(ctx, es, backends, svc, ingressAddrs, reconcileErr); err != nil {
 		if apierrors.IsConflict(err) {
+			// Nothing was saved; the retry recounts the same results.
 			return ctrl.Result{Requeue: true}, nil
 		}
 		errs = append(errs, err)
 		reconcileErr = errors.Join(errs...)
+	} else {
+		// Publish only what was saved, so retries never double-count checks.
+		r.Metrics.Observe(es, newChecks)
 	}
 	if reconcileErr != nil {
 		log.Error(reconcileErr, "reconcile incomplete")

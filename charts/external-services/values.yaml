@@ -98,12 +98,74 @@ rbac:
   create: true
 
 metrics:
+  # -- Serve Prometheus metrics (operator and externalservices_* backend
+  # health metrics) on this port.
   enabled: true
   port: 8080
   service:
+    # -- Create a Service for the metrics port. Created automatically when
+    # serviceMonitor.enabled is true.
     enabled: false
     type: ClusterIP
     annotations: {}
+  # Prometheus Operator ServiceMonitor (requires the monitoring.coreos.com CRDs).
+  serviceMonitor:
+    enabled: false
+    # -- Namespace for the ServiceMonitor. Defaults to the release namespace.
+    namespace: ""
+    # -- Labels your Prometheus selects ServiceMonitors by, for example
+    # release: kube-prometheus-stack.
+    labels: {}
+    interval: 30s
+    scrapeTimeout: 10s
+    relabelings: []
+    metricRelabelings: []
+  # Prometheus Operator PrometheusRule with alerts on backend health.
+  prometheusRule:
+    enabled: false
+    # -- Namespace for the PrometheusRule. Defaults to the release namespace.
+    namespace: ""
+    # -- Labels your Prometheus selects rules by, for example
+    # release: kube-prometheus-stack.
+    labels: {}
+    # -- Labels added to every alert (for example team: platform).
+    additionalAlertLabels: {}
+    alerts:
+      # A backend failed failureThreshold checks in a row and is out of rotation.
+      backendUnhealthy:
+        enabled: true
+        for: 5m
+        severity: warning
+      # No backend of an ExternalService can receive traffic.
+      serviceUnavailable:
+        enabled: true
+        for: 2m
+        severity: critical
+      # A backend hasn't passed its first check (e.g. never reachable, or
+      # probe pods can't start).
+      backendPending:
+        enabled: true
+        for: 15m
+        severity: warning
+      # No health-check result arrived for staleAfterSeconds. Raise it if
+      # any ExternalService uses a schedule slower than every few minutes.
+      healthChecksStale:
+        enabled: true
+        for: 5m
+        staleAfterSeconds: 900
+        severity: warning
+      # The operator couldn't create or update an ExternalService's resources.
+      reconcileError:
+        enabled: true
+        for: 10m
+        severity: warning
+      # Prometheus can't scrape the operator, so the alerts above can't fire.
+      operatorDown:
+        enabled: true
+        for: 10m
+        severity: critical
+    # -- Extra Prometheus rules appended to the group, as a list of rules.
+    additionalRules: []
 
 podAnnotations: {}
 podLabels: {}

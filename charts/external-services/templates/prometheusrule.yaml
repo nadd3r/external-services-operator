@@ -1,0 +1,95 @@
+{{- with .Values.metrics.prometheusRule }}
+{{- if .enabled }}
+{{- if not $.Values.metrics.enabled }}
+{{- fail "metrics.prometheusRule.enabled requires metrics.enabled" }}
+{{- end }}
+{{- $a := .alerts }}
+{{- $extra := .additionalAlertLabels }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "external-services.fullname" $ }}
+  namespace: {{ default $.Release.Namespace .namespace }}
+  labels:
+    {{- include "external-services.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: external-services
+      rules:
+        {{- /* max by (...) drops pod/instance labels so alerts survive operator restarts and failover. */}}
+        {{- with $a.backendUnhealthy }}{{ if .enabled }}
+        - alert: ExternalServiceBackendUnhealthy
+          expr: max by (namespace, externalservice, backend) (externalservices_backend_health{state="Unhealthy"}) == 1
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+            {{- with $extra }}{{ toYaml . | nindent 12 }}{{ end }}
+          annotations:
+            summary: {{`"Backend {{ $labels.backend }} of {{ $labels.namespace }}/{{ $labels.externalservice }} is failing health checks"`}}
+            description: {{`"The backend failed its health check failureThreshold times in a row and is no longer receiving traffic. Run: kubectl -n {{ $labels.namespace }} describe externalservice {{ $labels.externalservice }}"`}}
+        {{- end }}{{ end }}
+        {{- with $a.serviceUnavailable }}{{ if .enabled }}
+        - alert: ExternalServiceUnavailable
+          expr: max by (namespace, externalservice) (externalservices_state{state="Unavailable"}) == 1
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+            {{- with $extra }}{{ toYaml . | nindent 12 }}{{ end }}
+          annotations:
+            summary: {{`"{{ $labels.namespace }}/{{ $labels.externalservice }} has no backends receiving traffic"`}}
+            description: {{`"Every backend is failing, drained or unresolvable, so connections to the Service fail. Run: kubectl -n {{ $labels.namespace }} describe externalservice {{ $labels.externalservice }}"`}}
+        {{- end }}{{ end }}
+        {{- with $a.backendPending }}{{ if .enabled }}
+        - alert: ExternalServiceBackendPending
+          expr: max by (namespace, externalservice, backend) (externalservices_backend_health{state="Unknown"}) == 1
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+            {{- with $extra }}{{ toYaml . | nindent 12 }}{{ end }}
+          annotations:
+            summary: {{`"Backend {{ $labels.backend }} of {{ $labels.namespace }}/{{ $labels.externalservice }} has not passed a health check yet"`}}
+            description: {{`"The backend receives no traffic until its first successful check. If the check fails, its probe pods can't start, or its hostname doesn't resolve, it stays pending. Check the health-check Jobs: kubectl -n {{ $labels.namespace }} get jobs -l externalservices.io/name={{ $labels.externalservice }},externalservices.io/backend={{ $labels.backend }}"`}}
+        {{- end }}{{ end }}
+        {{- with $a.healthChecksStale }}{{ if .enabled }}
+        - alert: ExternalServiceHealthChecksStale
+          expr: time() - max by (namespace, externalservice, backend) (externalservices_backend_last_check_timestamp_seconds) > {{ int .staleAfterSeconds }}
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+            {{- with $extra }}{{ toYaml . | nindent 12 }}{{ end }}
+          annotations:
+            summary: {{`"No health-check result for backend {{ $labels.backend }} of {{ $labels.namespace }}/{{ $labels.externalservice }} in {{ $value | humanizeDuration }}"`}}
+            description: {{`"Its health state may be out of date. Check that the backend's CronJob is running and its pods can be scheduled: kubectl -n {{ $labels.namespace }} get cronjobs,jobs -l externalservices.io/name={{ $labels.externalservice }}"`}}
+        {{- end }}{{ end }}
+        {{- with $a.reconcileError }}{{ if .enabled }}
+        - alert: ExternalServiceReconcileError
+          expr: max by (namespace, externalservice) (externalservices_state{state="Error"}) == 1
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+            {{- with $extra }}{{ toYaml . | nindent 12 }}{{ end }}
+          annotations:
+            summary: {{`"The operator can't reconcile {{ $labels.namespace }}/{{ $labels.externalservice }}"`}}
+            description: {{`"Creating or updating one of its resources failed; the reason is in the Ready condition: kubectl -n {{ $labels.namespace }} describe externalservice {{ $labels.externalservice }}"`}}
+        {{- end }}{{ end }}
+        {{- with $a.operatorDown }}{{ if .enabled }}
+        - alert: ExternalServicesOperatorDown
+          {{- $up := printf "up{job=%q, namespace=%q}" (printf "%s-metrics" (include "external-services.fullname" $)) $.Release.Namespace }}
+          # Scraped but every replica down, or not scraped at all.
+          expr: (max by (job, namespace) ({{ $up }}) == 0) or absent({{ $up }})
+          for: {{ .for }}
+          labels:
+            severity: {{ .severity }}
+            {{- with $extra }}{{ toYaml . | nindent 12 }}{{ end }}
+          annotations:
+            summary: "The External-Services operator is not being scraped"
+            description: "Backend health metrics are missing, so the other External-Services alerts can't fire, and backends aren't being health checked or updated."
+        {{- end }}{{ end }}
+        {{- with .additionalRules }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}
+{{- end }}

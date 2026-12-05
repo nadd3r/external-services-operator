@@ -14,6 +14,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	esv1 "github.com/external-services/operator/api/v1alpha1"
@@ -109,6 +110,7 @@ func run() error {
 		Config:             cfg,
 		Resolver:           net.DefaultResolver,
 		HTTPRouteAvailable: httpRoute,
+		Metrics:            controller.NewMetrics(metrics.Registry),
 	}
 	if err := r.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("setting up controller: %w", err)

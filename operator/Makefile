@@ -1,16 +1,17 @@
-IMG ?= ghcr.io/example/external-services-operator:0.5.0
+IMG ?= ghcr.io/example/external-services-operator:0.6.0
 PLATFORMS ?= linux/amd64,linux/arm64
 CONTROLLER_GEN_VERSION ?= v0.23.0
 CONTROLLER_GEN ?= $(shell go env GOPATH)/bin/controller-gen
 CHART ?= ../charts/external-services
 TRIVY ?= trivy
+PROMTOOL ?= promtool
 # Severities that fail trivy-image. Set TRIVY_IMAGE_FLAGS= to also report
 # vulnerabilities that have no fixed version yet.
 TRIVY_SEVERITY ?= HIGH,CRITICAL
 TRIVY_IMAGE_FLAGS ?= --ignore-unfixed
 
 .PHONY: all help controller-gen generate manifests fmt vet test test-integration \
-	clusterrole build run docker-build docker-buildx docker-push \
+	clusterrole test-alerts build run docker-build docker-buildx docker-push \
 	trivy-image trivy-config sbom helm-lint
 
 all: generate manifests test build
@@ -49,6 +50,13 @@ test-integration: ## Integration tests (see comment above for env vars)
 clusterrole: ## Render the chart's ClusterRole for the RBAC integration test
 	mkdir -p bin
 	helm template es $(CHART) --show-only templates/rbac.yaml | awk 'BEGIN{RS="---"} /kind: ClusterRole\n/' > bin/clusterrole.yaml
+
+test-alerts: ## Unit-test the chart's PrometheusRule alerts with promtool
+	mkdir -p bin
+	helm template es $(CHART) -n platform --set metrics.prometheusRule.enabled=true \
+		--show-only templates/prometheusrule.yaml | awk '/^spec:/{f=1;next} f{sub(/^  /,""); print}' > bin/alert-rules.yaml
+	$(PROMTOOL) check rules bin/alert-rules.yaml
+	cd test/alerts && $(PROMTOOL) test rules alerts_test.yaml
 
 build: ## Build the operator binary into bin/manager
 	CGO_ENABLED=0 go build -o bin/manager ./cmd
