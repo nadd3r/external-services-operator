@@ -47,7 +47,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: operator/go.mod
-          cache-dependency-path: operator/go.sum
+          # No cache in a workflow that publishes images (zizmor cache-poisoning);
+          # module downloads only take seconds.
+          cache: false
 
       # Fails if go.mod/go.sum are out of date (run `go mod tidy` and commit),
       # and checks downloaded modules against go.sum.

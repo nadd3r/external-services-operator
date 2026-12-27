@@ -1,0 +1,9 @@
+[hooks]
+postinstall = "lefthook install"
+
+[tools]
+actionlint = "1.7.12"
+go = "1.27.5"
+lefthook = "2.3.3"
+zizmor = "1.33.1"
+shellcheck = '0.12.0'

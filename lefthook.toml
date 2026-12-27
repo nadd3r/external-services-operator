@@ -1,0 +1,47 @@
+# Git hooks. Installed by mise (`mise install` runs `lefthook install`), or run
+# `lefthook install` yourself. Tools come from .mise/config.toml.
+#
+#   pre-commit  fast checks on the staged files only
+#   pre-push    unit tests
+#
+# Skip once with LEFTHOOK=0 git commit ..., or a single check with
+# LEFTHOOK_EXCLUDE=go-vet git commit ...
+
+[pre-commit]
+parallel = true
+
+# Formats staged Go files and re-stages them.
+[pre-commit.commands.gofmt]
+root = "operator/"
+glob = "*.go"
+run = "gofmt -w {staged_files}"
+stage_fixed = true
+
+# Same check as CI: go.mod and go.sum must match (e.g. after editing a version
+# in go.mod by hand, run `go mod tidy` so go.sum gets the new checksums).
+[pre-commit.commands.go-mod-tidy]
+root = "operator/"
+glob = "{go.mod,go.sum}"
+run = "go mod tidy -diff || { echo 'go.mod/go.sum are out of date: run (cd operator && go mod tidy) and stage both'; exit 1; }"
+
+[pre-commit.commands.go-vet]
+root = "operator/"
+glob = "{*.go,go.mod,go.sum}"
+run = "go vet ./... && go vet -tags integration ./..."
+
+[pre-commit.commands.actionlint]
+glob = ".github/workflows/*.{yml,yaml}"
+run = "actionlint {staged_files}"
+
+[pre-commit.commands.zizmor]
+glob = ".github/workflows/*.{yml,yaml}"
+run = "zizmor --offline {staged_files}"
+
+[pre-commit.commands.helm-lint]
+glob = "charts/**"
+run = "helm lint charts/external-services --strict"
+
+[pre-push.commands.go-test]
+root = "operator/"
+glob = "{*.go,go.mod,go.sum}"
+run = "go test ./..."
