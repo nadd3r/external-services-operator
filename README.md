@@ -58,6 +58,28 @@ make docker-buildx IMG=registry.example.com/platform/external-services-operator:
 
 The repository ships without a `go.sum`. The first `go mod tidy` (which the Dockerfile runs) creates it, and you should commit it afterwards so later builds are reproducible.
 
+### Published images
+
+CI ([.github/workflows/image.yml](.github/workflows/image.yml)) publishes multi-arch (`linux/amd64`, `linux/arm64`) images to `ghcr.io/nadd3r/external-services-operator`. It pushes only after the unit tests pass and a Trivy scan finds no fixable HIGH or CRITICAL vulnerabilities and no embedded secrets.
+
+| Git event | Image tags |
+|---|---|
+| Tag `v1.2.3` | `1.2.3`, `1.2`, `latest` (a pre-release such as `v1.2.3-rc.1` gets only `1.2.3-rc.1`) |
+| Push to `main` | `main`, `sha-<short>` |
+| Pull request | built, not pushed |
+
+Each pushed image is signed with [cosign](https://docs.sigstore.dev/) keyless signing and carries an SBOM and SLSA provenance attestation. To check that an image was built by this repository's workflow:
+
+```bash
+cosign verify ghcr.io/nadd3r/external-services-operator:1.2.3 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/nadd3r/external-services-operator/\.github/workflows/image\.yml@refs/(heads/main|tags/v.+)$'
+
+# SBOM and provenance:
+docker buildx imagetools inspect ghcr.io/nadd3r/external-services-operator:1.2.3 --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/nadd3r/external-services-operator:1.2.3 --format '{{ json .Provenance }}'
+```
+
 Then install the chart:
 
 ```bash
