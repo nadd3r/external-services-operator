@@ -47,12 +47,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: operator/go.mod
-          # go.sum is not committed yet; switch this to operator/go.sum once it is.
-          cache-dependency-path: operator/go.mod
+          cache-dependency-path: operator/go.sum
 
-      # Creates go.sum (see README). Remove once go.sum is committed.
-      - name: go mod tidy
-        run: go mod tidy
+      # Fails if go.mod/go.sum are out of date (run `go mod tidy` and commit),
+      # and checks downloaded modules against go.sum.
+      - name: Check go.mod and go.sum
+        run: |
+          go mod tidy -diff
+          go mod verify
 
       - name: go vet
         run: go vet ./...

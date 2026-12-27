@@ -56,7 +56,7 @@ make docker-build docker-push IMG=registry.example.com/platform/external-service
 make docker-buildx IMG=registry.example.com/platform/external-services-operator:0.6.0
 ```
 
-The repository ships without a `go.sum`. The first `go mod tidy` (which the Dockerfile runs) creates it, and you should commit it afterwards so later builds are reproducible.
+`go.mod` and `go.sum` are committed, and the image builds from exactly those module versions. After changing a dependency, run `go mod tidy` and commit both files: CI fails if they are out of date.
 
 ### Published images
 
