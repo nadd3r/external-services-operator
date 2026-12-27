@@ -2,5 +2,26 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "postUpdateOptions": [
+    "gomodTidy"
+  ],
+  "packageRules": [
+    {
+      "description": "controller-runtime supports one k8s.io minor at a time (v0.25 needs v0.37). Bump them together in one PR, and only once a controller-runtime release supports the new k8s.io minor. Approve from the Dependency Dashboard.",
+      "matchPackageNames": [
+        "k8s.io/api",
+        "k8s.io/apimachinery",
+        "k8s.io/client-go",
+        "k8s.io/apiextensions-apiserver",
+        "sigs.k8s.io/controller-runtime"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "groupName": "kubernetes and controller-runtime",
+      "dependencyDashboardApproval": true
+    }
   ]
 }
