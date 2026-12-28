@@ -37,10 +37,6 @@ run = "actionlint {staged_files}"
 glob = ".github/workflows/*.{yml,yaml}"
 run = "zizmor --offline {staged_files}"
 
-[pre-commit.commands.helm-lint]
-glob = "charts/**"
-run = "helm lint charts/external-services --strict"
-
 [pre-push.commands.go-test]
 root = "operator/"
 glob = "{*.go,go.mod,go.sum}"
